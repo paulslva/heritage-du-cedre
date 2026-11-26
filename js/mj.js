@@ -1,6 +1,6 @@
-import { makeBackend } from "./backend.js?v=9";
-import { MJ_PIN_HASH, MJ_GUIDE } from "./content.js?v=9";
-import { C, $, esc, PLAYERS, TEAM_IDS, MAX_SHOTS, CURSE_MS, AWAY_TOLERANCE_S, LOCK_EVERY, gameMs, fmt, log, applyShot, setGage, tryRank, departAt, addPenalty, settlePenalties } from "./common.js?v=9";
+import { makeBackend } from "./backend.js?v=10";
+import { MJ_PIN_HASH, MJ_GUIDE } from "./content.js?v=10";
+import { C, $, esc, PLAYERS, TEAM_IDS, MAX_SHOTS, CURSE_MS, AWAY_TOLERANCE_S, LOCK_EVERY, gameMs, fmt, log, applyShot, setGage, tryRank, departAt, addPenalty, settlePenalties } from "./common.js?v=10";
 
 let be, tree = {};
 const cSel = {};
@@ -160,7 +160,7 @@ function playersTable() {
   return `<table class="ptable"><tr><th>Joueur</th><th>Shots</th><th>À faire</th><th></th></tr>${TEAM_IDS.map((t) => C.teams[t].players.map(([k, n]) => {
     const p = (tree.players && tree.players[k]) || {};
     const g = p.gageUntil && p.gageUntil > now() ? p.gageUntil - now() : 0;
-    return `<tr style="--tc:${C.teams[t].hex}"><td class="pn">${esc(n)}</td><td><b>${p.shots || 0}</b>/${MAX_SHOTS}${g ? ` <span class="warn">⏳ ${fmt(g)}</span>` : ""}</td><td>${owedTxt(k) ? `<b>${owedTxt(k)}</b>` : ""}</td>
+    return `<tr style="--tc:${C.teams[t].hex}"><td class="pn">${esc(n)}</td><td><b>${p.shots || 0}</b>/${MAX_SHOTS}${g ? ` <span class="warn">⏳ <span class="cdr" data-to="${p.gageUntil}"></span></span>` : ""}</td><td>${owedTxt(k) ? `<b>${owedTxt(k)}</b>` : ""}</td>
       <td class="acts"><button data-shot="${k}">+1</button><button data-unshot="${k}">−1</button><button data-gage="${k}">${g ? "Libérer" : "4 min"}</button></td></tr>`;
   }).join("")).join("")}</table>`;
 }
@@ -190,8 +190,25 @@ function renderTeams(rebind) {
   if (h !== teamsHtml) { teamsHtml = h; $("#teams").innerHTML = h; if (rebind) bind(); }
   tick();
 }
+// ---------- joueurs qui purgent 4 minutes au bureau ----------
+let heldKey = null, heldPrev = new Set();
+function renderHeld() {
+  const held = TEAM_IDS.flatMap((t) => C.teams[t].players.map(([k, n]) => ({ k, n, t, until: ((tree.players && tree.players[k]) || {}).gageUntil || 0 })))
+    .filter((h) => h.until > now()).sort((a, b) => a.until - b.until);
+  const cur = new Set(held.map((h) => h.k));
+  for (const k of heldPrev) if (!cur.has(k)) { toast(`${PLAYERS[k].name} a fini ses 4 minutes : il peut rejoindre son équipe.`); beep(); }
+  heldPrev = cur;
+  const key = held.map((h) => h.k + h.until).join(",");
+  if (key === heldKey) return;
+  heldKey = key;
+  $("#held").innerHTML = held.length
+    ? held.map((h) => `<div class="banner gage heldrow" style="--tc:${C.teams[h.t].hex}"><span>⏳ <b>${esc(h.n)}</b> (${esc(C.teams[h.t].name)})</span><b class="cdr big2" data-to="${h.until}"></b><button class="btn small" data-free="${h.k}">Libérer</button></div>`).join("")
+    : `<p class="muted small">Personne au bureau pour le moment.</p>`;
+  document.querySelectorAll("[data-free]").forEach((b) => b.onclick = () => confirm(`Libérer ${PLAYERS[b.dataset.free].name} maintenant ?`) && be.update({ [`players/${b.dataset.free}/gageUntil`]: null }));
+}
 // Les comptes à rebours s'écrivent dans leurs cases sans redessiner les cartes.
 function tick() {
+  document.querySelectorAll(".cdr").forEach((e) => { e.textContent = fmt(+e.dataset.to - now()); });
   document.querySelectorAll(".cd").forEach((e) => { e.textContent = fmt(+e.dataset.to - gms()); });
   document.querySelectorAll(".cdup").forEach((e) => { e.textContent = Math.round((now() - +e.dataset.from) / 1000); });
 }
@@ -202,6 +219,7 @@ function render() {
     <span>${s.status === "running" ? (s.pausedAt ? "⏸ en pause" : "▶️ en cours") : s.status === "ended" ? "terminée" : "pas lancée"}${be.mode === "local" ? " · mode démo" : ""}</span>
     ${s.status !== "running" ? `<button class="btn" id="start">Lancer la partie</button>` : s.pausedAt && !s.duel ? `<button class="btn" id="resume">Reprendre</button>` : !s.duel ? `<button class="btn ghost" id="pause">Pause</button>` : ""}`;
   renderTeams(false);
+  renderHeld();
   $("#players").innerHTML = playersTable();
   $("#log").innerHTML = logPanel();
   const dk = JSON.stringify(s.duel || null);
@@ -349,5 +367,5 @@ function renderGuide(G) {
   be = await makeBackend();
   setupStatic();
   be.onTree((t) => { tree = t || {}; checkAlerts(); render(); });
-  setInterval(() => { autoDepart(); const c = $("#clock"); if (c) c.textContent = fmt(gms()); renderTeams(true); }, 1000);
+  setInterval(() => { autoDepart(); const c = $("#clock"); if (c) c.textContent = fmt(gms()); renderTeams(true); renderHeld(); tick(); }, 1000);
 })();

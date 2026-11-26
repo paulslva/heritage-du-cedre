@@ -122,3 +122,5 @@ section > h2 { color: var(--gold); margin-top: 18px; }
 .qcm p { margin: 0 0 6px; }
 .btn[disabled] { opacity: .4; pointer-events: none; }
 .codes td.small { word-break: break-all; }
+.heldrow { display: flex; align-items: center; gap: 10px; justify-content: space-between; border-left: 6px solid var(--tc); }
+.big2 { font: 700 1.6rem var(--serif); font-variant-numeric: tabular-nums; }

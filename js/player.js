@@ -1,8 +1,8 @@
-import { makeBackend } from "./backend.js?v=9";
+import { makeBackend } from "./backend.js?v=10";
 import {
   C, $, esc, PLAYERS, TEAM_IDS, MAX_SHOTS, ACTIVITY_MS, AWAY_TOLERANCE_S, HINT_GAP_MS, LOCK_EVERY,
   checkAnswer, gameMs, fmt, log, addPenalty, choosePenalty, tryRank, departAt,
-} from "./common.js?v=9";
+} from "./common.js?v=10";
 
 const STEP_LABEL = { bureau: "Bureau du notaire", activity: "Activité", await: "Validation", goto: "En route", enigma: "Énigme", puce: "Puce", fragment: "Fragment" };
 const NEW_TEAM = { stationIdx: 0, step: "serment", turn: 0 };
