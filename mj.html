@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1814">
+<meta name="robots" content="noindex">
+<title>Notaire · L'Héritage du Cèdre</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body class="mj">
+<header class="mjhead"><h1>Le notaire</h1><div id="status"></div></header>
+<main>
+  <section><h2>Duels</h2><div id="duel"></div></section>
+  <section><h2>Familles</h2><div id="teams" class="grid"></div></section>
+  <section><h2>Shots</h2><div id="players"></div></section>
+  <section><h2>Journal</h2><ul id="log" class="log"></ul></section>
+  <section><h2>Finale</h2><div id="final"></div>
+    <div class="row"><button class="btn ghost" id="lastBtn">La dernière famille boit</button><button class="btn ghost" id="endBtn">Terminer la partie</button></div>
+    <details><summary>Le testament à lire</summary><blockquote id="testament"></blockquote></details>
+    <details><summary>Ordre de passage</summary><p id="links" class="small"></p></details>
+  </section>
+  <section><button class="btn danger" id="resetBtn">Réinitialiser tout</button></section>
+</main>
+<script type="module" src="js/mj.js"></script>
+</body>
+</html>
