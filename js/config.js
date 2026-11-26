@@ -10,5 +10,4 @@ export const FIREBASE_CONFIG = {
   appId: "1:1068253559666:web:e165569aceb33944fb7beb",
 };
 
-// Code d'accès à l'écran du maître du jeu (mj.html).
-export const MJ_PIN = "augustin";
+// Le code d'accès à l'écran du notaire est vérifié par empreinte (voir content.js).

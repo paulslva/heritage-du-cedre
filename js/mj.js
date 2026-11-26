@@ -1,5 +1,5 @@
 import { makeBackend } from "./backend.js";
-import { MJ_PIN } from "./config.js";
+import { MJ_PIN_HASH, MJ_GUIDE } from "./content.js";
 import { C, $, esc, PLAYERS, TEAM_IDS, MAX_SHOTS, CURSE_MS, AWAY_TOLERANCE_S, gameMs, fmt, log, applyShot, setGage } from "./common.js";
 
 let be, tree = {};
@@ -174,12 +174,88 @@ function setupStatic() {
   $("#links").innerHTML = TEAM_IDS.map((t) => `<b style="color:${C.teams[t].hex}">${esc(C.teams[t].name)}</b> : ${C.teams[t].route.map((s) => C.stations[s].name).join(" → ")}`).join("<br>");
 }
 
-(async function main() {
-  if (localStorage.getItem("hdc-mj") !== MJ_PIN) {
-    const p = prompt("Code du maître du jeu :");
-    if (p !== MJ_PIN) { document.body.innerHTML = "<p class='center'>Accès refusé.</p>"; return; }
-    localStorage.setItem("hdc-mj", p);
+async function sha(txt) {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(txt));
+  return new Uint8Array(b);
+}
+const hex = (u) => [...u].map((x) => x.toString(16).padStart(2, "0")).join("");
+async function decryptGuide(pin) {
+  const data = Uint8Array.from(atob(MJ_GUIDE), (c) => c.charCodeAt(0));
+  const blocks = await Promise.all(Array.from({ length: Math.ceil(data.length / 32) }, (_, i) => sha(`${pin}:${i}`)));
+  const out = data.map((b, i) => b ^ blocks[i >> 5][i & 31]);
+  return JSON.parse(new TextDecoder().decode(out));
+}
+
+// ---------- déroulé des stations (onglets) ----------
+let guideTab = "cuisine";
+function rowsHtml(pairs) { return `<dl class="dl">${pairs.filter((p) => p[1]).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`; }
+function orderOf(sid) {
+  return TEAM_IDS.map((t) => `<span class="dot" style="background:${C.teams[t].hex}"></span>${esc(C.teams[t].name)} : ${C.teams[t].route.indexOf(sid) + 1}<sup>e</sup>`).join(" · ");
+}
+function codesOf(sid) {
+  return TEAM_IDS.map((t) => {
+    const tok = Object.keys(C.tokens).find((k) => C.tokens[k].team === t && C.tokens[k].station === sid);
+    return `<span class="code"><span class="dot" style="background:${C.teams[t].hex}"></span>${esc(C.teams[t].color)} <b>${tok}</b></span>`;
+  }).join(" ");
+}
+function guideBody(G) {
+  if (guideTab === "finale") {
+    const f = G.final, tok = Object.keys(C.tokens).find((k) => C.tokens[k].final);
+    return rowsHtml([
+      ["Fragments", Object.values(C.stations).map((s) => `${esc(s.fragment.word)} · ${s.fragment.digit}`).join(" — ")],
+      ["Phrase", `<b>${esc(f.phrase)}</b>`],
+      ["Cachette", esc(f.where)],
+      ["Code puce", `<span class="code">Blanc <b>${tok}</b></span>`],
+      ["Question", esc(C.final.codePrompt)],
+      ["Solution", `<b class="sol">${esc(f.solution)}</b>`],
+      ["Explication", esc(f.why)],
+      ["Fin", "Le 1er hérite. Bouton « La dernière famille boit » pour la 3e. Puis lecture du testament."],
+    ]) + `<blockquote>${esc(C.testament)}</blockquote>`;
   }
+  if (guideTab === "puces") {
+    const sids = ["cuisine", "salon", "etage", "parc"];
+    const fin = Object.keys(C.tokens).find((k) => C.tokens[k].final);
+    return `<p class="small">Si une puce ne répond pas : le capitaine touche « La puce ne marche pas ? Taper son code » en bas de son appli et tape le code. Sinon, quand l'équipe est à l'étape « cherche la puce », touche « Étape suivante » sur sa carte.</p>
+      <table class="ptable codes"><tr><th></th>${sids.map((s) => `<th>${esc(C.stations[s].name)}</th>`).join("")}</tr>
+      ${TEAM_IDS.map((t) => `<tr style="--tc:${C.teams[t].hex}"><td class="pn">${esc(C.teams[t].color)}</td>${sids.map((s) => `<td><b>${Object.keys(C.tokens).find((k) => C.tokens[k].team === t && C.tokens[k].station === s)}</b></td>`).join("")}</tr>`).join("")}
+      <tr><td class="pn">Testament</td><td colspan="4"><b>${fin}</b> (puce blanche)</td></tr></table>
+      <p class="small">Cachettes : ${sids.map((s) => `${esc(C.stations[s].name)} : ${esc(C.stations[s].puceExact)}`).join(" · ")}</p>`;
+  }
+  if (guideTab === "regles") return `<ul>${G.rules.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
+  const S = C.stations[guideTab], g = G.stations[guideTab];
+  return `<h3>${esc(S.title)}</h3>` + rowsHtml([
+    ["Ordre", orderOf(guideTab)],
+    ["1 · Arrivée", esc(S.goto)],
+    ["2 · Activité", `<b>${esc(g.activity.name)}</b> — ${esc(g.activity.rules)} 3 min max, raté = 1 shot pour le joueur actif.`],
+    ["Matériel", esc(g.activity.kit)],
+    ["3 · Enveloppe", `<b>${esc(g.envelope.where)}</b>`],
+    ["Contenu", esc(g.envelope.contents)],
+    ["4 · Question", esc(g.question)],
+    ["Solution", `<b class="sol">${esc(g.solution)}</b>`],
+    ["Explication", esc(g.why)],
+    ["Indice 1", esc(S.hints[0])],
+    ["Indice 2", esc(S.hints[1])],
+    ["5 · Puce", `${esc(S.puce)} → <b>${esc(S.puceExact)}</b>`],
+    ["Codes puce", codesOf(guideTab)],
+    ["Fragment", `<b>${esc(S.fragment.word)} · ${S.fragment.digit}</b>`],
+    ["6 · Mini-jeu", `<b>${esc(g.minigame.name)}</b> — ${esc(g.minigame.rules)}${g.minigame.kit ? ` Matériel : ${esc(g.minigame.kit)}.` : ""}`],
+  ]);
+}
+function renderGuide(G) {
+  const tabs = [["cuisine", "Cuisine"], ["salon", "Salon"], ["etage", "Étage"], ["parc", "Parc"], ["finale", "Finale"], ["puces", "Codes puces"], ["regles", "Règles"]];
+  $("#guide").innerHTML = `<div class="tabs">${tabs.map(([k, n]) => `<button class="tab ${k === guideTab ? "on" : ""}" data-gtab="${k}">${n}</button>`).join("")}</div>
+    <div class="card guidecard">${guideBody(G)}</div>`;
+  document.querySelectorAll("[data-gtab]").forEach((b) => b.onclick = () => { guideTab = b.dataset.gtab; renderGuide(G); });
+}
+
+(async function main() {
+  let pin = localStorage.getItem("hdc-mj");
+  if (!pin || hex(await sha("hdc-mj:" + pin)) !== MJ_PIN_HASH) {
+    pin = prompt("Code du maître du jeu :") || "";
+    if (hex(await sha("hdc-mj:" + pin)) !== MJ_PIN_HASH) { document.body.innerHTML = "<p class='center'>Code incorrect. Rechargez la page.</p>"; return; }
+    localStorage.setItem("hdc-mj", pin);
+  }
+  renderGuide(await decryptGuide(pin));
   be = await makeBackend();
   setupStatic();
   be.onTree((t) => { tree = t || {}; checkAlerts(); render(); });
