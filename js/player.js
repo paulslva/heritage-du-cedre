@@ -147,6 +147,7 @@ function renderMain() {
   else body = stepScreen(t);
   app.innerHTML = header() + `<main>${body}</main>` + `<footer><button class="link" id="codeBtn">La puce ne marche pas ? Taper son code</button></footer>`;
   bindStep();
+  if ($("#changeTeam")) $("#changeTeam").onclick = () => { if (!confirm("Changer de famille sur ce téléphone ?")) return; localStorage.removeItem("hdc-team"); T = null; viewKey = ""; renderMain(); };
   $("#codeBtn").onclick = () => { const v = prompt("Code écrit sur la puce :"); if (v) processToken(v); };
   updateDynamic();
 }
@@ -169,7 +170,8 @@ function renderPickTeam() {
 
 function lobby() {
   return `<section class="card"><h2>Le testament d'Augustin</h2><p>${esc(C.intro)}</p>
-    <p class="muted center">En attente du notaire… Déposez les autres téléphones dans le panier.</p></section>`;
+    <p class="muted center">En attente du notaire… Déposez les autres téléphones dans le panier.</p>
+    <button class="link" id="changeTeam">Changer de famille</button></section>`;
 }
 function duelScreen(n) {
   return `<section class="card center duel"><div class="big">⚔️</div><h2>Duel ${n}</h2>
