@@ -1,9 +1,10 @@
-import { C, SALT } from "./content.js?v=7";
+import { C, SALT } from "./content.js?v=8";
 
 export { C };
 export const MAX_SHOTS = 5;
 export const GAGE_MS = 10 * 60 * 1000;
-export const ACTIVITY_MS = 3 * 60 * 1000;
+export const ACTIVITY_MS = 4 * 60 * 1000;
+export const DEPART_GAP_MS = 2 * 60 * 1000;
 export const CURSE_MS = 5 * 60 * 1000;
 export const AWAY_TOLERANCE_S = 20;
 export const TEAM_IDS = ["R", "B", "V"];
@@ -40,7 +41,8 @@ export async function log(be, team, msg, kind = "info") {
 }
 
 // Donne un shot ; au-delà du plafond, le shot devient un gage de 10 min.
-export async function applyShot(be, key, reason) {
+// owed = true : le shot se boit plus tard, devant le notaire, au bureau.
+export async function applyShot(be, key, reason, owed = false) {
   const p = PLAYERS[key];
   const r = await be.txn(`players/${key}/shots`, (cur) => {
     const n = cur || 0;
@@ -48,7 +50,8 @@ export async function applyShot(be, key, reason) {
     return n + 1;
   });
   if (r.committed) {
-    await log(be, p.team, `🥃 ${p.name} boit (${reason}) — ${r.value}/${MAX_SHOTS}`, "shot");
+    if (owed) await be.txn(`players/${key}/owed`, (c) => (c || 0) + 1);
+    await log(be, p.team, `🥃 ${p.name} ${owed ? "doit boire" : "boit"} (${reason}) — ${r.value}/${MAX_SHOTS}`, "shot");
     return { shot: true, count: r.value };
   }
   await setGage(be, key, `plafond atteint, ${reason}`);
@@ -58,4 +61,26 @@ export async function setGage(be, key, reason) {
   const p = PLAYERS[key];
   await be.update({ [`players/${key}/gageUntil`]: be.now() + GAGE_MS });
   await log(be, p.team, `⏳ ${p.name} est hors jeu 10 min (${reason})`, "gage");
+}
+
+// ---------- serment des héritiers (ordre de départ) ----------
+export function sermentOrder(teams) {
+  const res = (t) => (teams && teams[t] && teams[t].serment) || { score: -1, ms: Infinity };
+  return [...TEAM_IDS].sort((a, b) => res(b).score - res(a).score || res(a).ms - res(b).ms);
+}
+// Fixe l'ordre de départ une fois les 3 familles passées (ou tout de suite si force).
+export async function tryRank(be, tree, force = false) {
+  const s = (tree && tree.state) || {};
+  if (s.serment || s.status !== "running") return;
+  const teams = (tree && tree.teams) || {};
+  if (!force && !TEAM_IDS.every((t) => teams[t] && teams[t].serment)) return;
+  const order = sermentOrder(teams);
+  const base = gameMs(s, be.now());
+  const r = await be.txn("state/serment", (cur) => (cur ? undefined : { order, base }));
+  if (r.committed) await log(be, null, `📜 ordre de départ : ${order.map((t, i) => `${i + 1}. ${C.teams[t].name}`).join(", ")}`);
+}
+export function departAt(state, t) {
+  const sm = state && state.serment;
+  if (!sm) return null;
+  return sm.base + sm.order.indexOf(t) * DEPART_GAP_MS;
 }

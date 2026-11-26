@@ -1,13 +1,14 @@
-import { makeBackend } from "./backend.js?v=7";
+import { makeBackend } from "./backend.js?v=8";
 import {
   C, $, esc, PLAYERS, TEAM_IDS, MAX_SHOTS, ACTIVITY_MS, AWAY_TOLERANCE_S,
-  checkAnswer, gameMs, fmt, log, applyShot, setGage,
-} from "./common.js?v=7";
+  checkAnswer, gameMs, fmt, log, applyShot, setGage, tryRank, departAt,
+} from "./common.js?v=8";
 
-const STEP_LABEL = { goto: "En route", activity: "Activité", enigma: "Énigme", puce: "Puce", minigame: "Mini-jeu" };
+const STEP_LABEL = { bureau: "Bureau du notaire", activity: "Activité", await: "Validation", goto: "En route", enigma: "Énigme", puce: "Puce", minigame: "Mini-jeu" };
+const NEW_TEAM = { stationIdx: 0, step: "serment", turn: 0 };
 let be, tree = null, T = localStorage.getItem("hdc-team");
 let viewKey = "";
-const ui = { mg: null, mgFor: "", portrait: null, portraitFor: "", rally: 0, showExact: false, modalQueue: [], busy: false, firstTree: true };
+const ui = { serment: {}, mg: null, mgFor: "", portrait: null, portraitFor: "", rally: 0, showExact: false, modalQueue: [], busy: false, firstTree: true };
 const pendingToken = new URLSearchParams(location.search).get("p");
 
 // ---------- helpers ----------
@@ -20,6 +21,7 @@ const running = () => st().status === "running";
 const route = () => C.teams[T].route;
 const curStation = () => { const t = team(); return t && t.stationIdx < 4 ? route()[t.stationIdx] : null; };
 const shotsOf = (k) => (tree && tree.players && tree.players[k] && tree.players[k].shots) || 0;
+const owedOf = (k) => (tree && tree.players && tree.players[k] && tree.players[k].owed) || 0;
 const gageLeft = (k) => { const g = tree && tree.players && tree.players[k] && tree.players[k].gageUntil; return g ? g - now() : 0; };
 const curseActive = () => { const c = team() && team().curse; return c && gms() < c.until ? c : null; };
 function seeded(str) { let h = 2166136261; for (const ch of str) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return () => { h ^= h << 13; h ^= h >>> 17; h ^= h << 5; return ((h >>> 0) % 10000) / 10000; }; }
@@ -60,13 +62,14 @@ function renderModal() {
     <div class="row">${players.map(([k, n]) => `<button class="pill ${sel === k ? "on" : ""}" data-pick="${k}">${esc(n)}<small>${shotsOf(k)}/${MAX_SHOTS}</small></button>`).join("")}</div>
     ${sel ? (capped
       ? `<p class="warn">${esc(PLAYERS[sel].name)} a atteint ${MAX_SHOTS} shots : le shot devient 10 min hors jeu.</p><button class="btn" data-act="gage">OK, 10 min hors jeu</button>`
-      : `<button class="btn" data-act="drink">Shot bu ✔</button><button class="btn ghost" data-act="refuse">Refus → 10 min hors jeu</button>`) : ""}
+      : `<button class="btn" data-act="drink">OK, à boire chez le notaire</button><button class="btn ghost" data-act="refuse">Refus → 10 min hors jeu</button>`) : ""}
+    <p class="muted small">Le shot se boit devant le notaire, à l'entrée, au prochain passage au bureau.</p>
   </div>`;
   box.querySelectorAll("[data-pick]").forEach((b) => b.onclick = () => { m.sel = b.dataset.pick; renderModal(); });
   box.querySelectorAll("[data-act]").forEach((b) => b.onclick = async () => {
     if (ui.busy) return; ui.busy = true;
     try {
-      if (b.dataset.act === "drink") await applyShot(be, m.sel, m.reason);
+      if (b.dataset.act === "drink") await applyShot(be, m.sel, m.reason, true);
       else await setGage(be, m.sel, b.dataset.act === "refuse" ? "refus de shot" : `plafond atteint, ${m.reason}`);
     } finally { ui.busy = false; }
     ui.modalQueue.shift(); renderModal();
@@ -121,7 +124,7 @@ function header() {
   const gages = t.players.filter(([k]) => gageLeft(k) > 0);
   return `<header style="--tc:${t.hex}">
     <div class="top"><span class="fam">${esc(t.name)}</span><span id="clock" class="clock">${fmt(gms())}</span></div>
-    <div class="shots">${t.players.map(([k, n]) => `<span class="chip">${esc(n)} <b id="s-${k}">${shotsOf(k)}</b>/${MAX_SHOTS}</span>`).join("")}</div>
+    <div class="shots">${t.players.map(([k, n]) => `<span class="chip">${esc(n)} <b id="s-${k}">${shotsOf(k)}</b>/${MAX_SHOTS}${owedOf(k) ? ` · 🥃 ${owedOf(k)} à boire` : ""}</span>`).join("")}</div>
     ${c ? `<div class="banner curse">☠️ ${esc(C.curses[c.type][0])} : ${esc(C.curses[c.type][1])} <b id="curse-left"></b></div>` : ""}
     <div id="gages">${gages.map(([k, n]) => `<div class="banner gage">⏳ ${esc(n)} est hors jeu <b data-gage="${k}"></b></div>`).join("")}</div>
   </header>`;
@@ -130,7 +133,8 @@ function header() {
 function computeKey() {
   const t = team(), s = st();
   return JSON.stringify([T, !!tree, s.status, s.duel ? s.duel.n : 0, !!s.pausedAt, t && t.stationIdx, t && t.step, t && t.hints, t && t.wrong, t && t.joker,
-    t && t.rank, t && !!t.call, curseActive() && curseActive().type, tree && tree.players && C.teams[T] && C.teams[T].players.map(([k]) => gageLeft(k) > 0)]);
+    t && t.rank, t && !!t.call, t && t.serment && t.serment.score, t && t.actResult, s.serment && s.serment.order.join(""),
+    C.teams[T] && C.teams[T].players.map(([k]) => owedOf(k)).join(","), curseActive() && curseActive().type, tree && tree.players && C.teams[T] && C.teams[T].players.map(([k]) => gageLeft(k) > 0)]);
 }
 
 function renderMain() {
@@ -162,7 +166,7 @@ function renderPickTeam() {
   document.querySelectorAll("[data-team]").forEach((b) => b.onclick = async () => {
     if (!confirm(`Ce téléphone joue pour ${C.teams[b.dataset.team].name} ?`)) return;
     T = b.dataset.team; localStorage.setItem("hdc-team", T);
-    if (!team()) await be.update({ [`teams/${T}`]: { stationIdx: 0, step: "goto", turn: 0 } });
+    if (!team()) await be.update({ [`teams/${T}`]: NEW_TEAM });
     viewKey = ""; renderMain();
     if (ui.heldToken) { const tok = ui.heldToken; ui.heldToken = null; setTimeout(() => processToken(tok), 400); }
   });
@@ -170,7 +174,8 @@ function renderPickTeam() {
 
 function lobby() {
   return `<section class="card"><h2>Le testament d'Augustin</h2><p>${esc(C.intro)}</p>
-    <p class="muted center">En attente du notaire… Déposez les autres téléphones dans le panier.</p>
+    <p class="muted center">En attente du notaire… Déposez les autres téléphones dans le panier, sur la table du notaire.</p>
+    <p class="muted center small">Écoutez bien son discours : dès le lancement, vous prêterez le serment des héritiers.</p>
     <button class="link" id="changeTeam">Changer de famille</button></section>`;
 }
 function duelScreen(n) {
@@ -179,13 +184,19 @@ function duelScreen(n) {
 }
 
 function stepScreen(t) {
+  if (t.step === "serment") return sermentScreen(t);
+  if (t.step === "bureaufinal") return awaitScreen(t, true);
   if (t.step === "final") return finalScreen(t);
   if (t.step === "finalcode") return finalCodeScreen();
   if (t.step === "done") return doneScreen(t);
   const sid = curStation(), S = C.stations[sid], n = t.stationIdx + 1;
-  const head = `<div class="stephead"><span>Station ${n}/4 · ${esc(S.name)}</span><span>${STEP_LABEL[t.step] || ""}</span></div>`;
-  if (t.step === "goto") return head + `<section class="card"><h2>${esc(S.title)}</h2><p class="lead">${esc(S.goto)}</p><button class="btn" id="arrived">On y est !</button></section>`;
+  const atDesk = ["bureau", "activity", "await"].includes(t.step);
+  const head = `<div class="stephead"><span>${atDesk ? `Bureau du notaire · passage ${n}/4` : `Station ${n}/4 · ${esc(S.name)}`}</span><span>${STEP_LABEL[t.step] || ""}</span></div>`;
+  if (t.step === "bureau") return head + bureauScreen(S);
   if (t.step === "activity") return head + activityScreen(sid, S);
+  if (t.step === "await") return head + awaitScreen(t, false);
+  if (t.step === "goto") return head + `<section class="card"><h2>${esc(S.title)}</h2><p class="lead">${esc(S.goto)}</p>
+    <p class="secret">✉️ ${esc(S.envelope)}</p><button class="btn" id="arrived">Enveloppe trouvée !</button></section>`;
   if (t.step === "enigma") return head + enigmaScreen(t, sid, S);
   if (t.step === "puce") return head + `<section class="card"><h2>La puce</h2><p class="lead">${esc(S.puce)}</p>
     <p>Trouvez la puce <b style="color:${C.teams[T].hex}">${C.teams[T].color.toLowerCase()}</b> et posez ce téléphone dessus.</p>
@@ -194,10 +205,46 @@ function stepScreen(t) {
   return head;
 }
 
+function sermentScreen(t) {
+  const s = st();
+  if (t.serment || s.serment) {
+    const at = departAt(s, T);
+    if (at === null) return `<section class="card center"><h2>Serment prêté</h2><p class="lead">${t.serment.score}/5 bonnes réponses.</p><p class="muted">En attente des autres familles…</p></section>`;
+    const pos = s.serment.order.indexOf(T) + 1;
+    return `<section class="card center"><h2>Vous partez en ${pos}<sup>${pos === 1 ? "re" : "e"}</sup> position</h2>
+      <p class="lead">${s.serment.order.map((id, i) => `${i + 1}. ${esc(C.teams[id].name)}`).join("<br>")}</p>
+      <p>Départ dans</p><div class="timer" id="departIn"></div>
+      <p class="muted">Restez près du bureau du notaire, à l'entrée.</p></section>`;
+  }
+  const a = ui.serment;
+  const done = C.serment.every((_, i) => i in a);
+  return `<section class="card"><h2>Le serment des héritiers</h2>
+    <p>Prouvez que vous avez écouté le notaire. L'ordre de départ se joue au nombre de bonnes réponses, puis à la vitesse.</p>
+    ${C.serment.map((q, i) => `<div class="qcm"><p><b>${i + 1}.</b> ${esc(q.q)}</p><div class="row">${q.o.map((o, j) => `<button class="pill ${a[i] === j ? "on" : ""}" data-sq="${i}" data-so="${j}">${esc(o)}</button>`).join("")}</div></div>`).join("")}
+    <button class="btn" id="sermentOk" ${done ? "" : "disabled"}>Je le jure</button></section>`;
+}
+function bureauScreen(S) {
+  const a = S.activity;
+  return `<section class="card"><h2>Au bureau du notaire</h2>
+    <p class="lead">Présentez-vous au notaire, à l'entrée.</p>
+    <p><b>${esc(a.name)}</b> : ${esc(a.text)}</p>
+    <p class="muted small">Réussie, elle ne coûte rien. Ratée au bout de 4 minutes, le joueur actif boit 1 shot.</p>
+    <button class="btn" id="actStart">Jouer l'activité (4 min max)</button>
+    <button class="btn ghost" id="actSkip">Boire pour passer : 1 shot</button></section>`;
+}
+function awaitScreen(t, final) {
+  const owed = C.teams[T].players.filter(([k]) => owedOf(k) > 0);
+  const res = { ok: "Activité réussie", ko: "Activité ratée", skip: "Activité passée" }[t.actResult] || "";
+  return `<section class="card center"><div class="big">🛎</div>
+    <h2>${final ? "Avant la finale" : "Le notaire valide"}</h2>
+    ${!final && res ? `<p class="lead">${res}</p>` : ""}
+    ${owed.length ? `<p>À boire devant le notaire :</p><p class="lead">${owed.map(([k, n]) => `${esc(n)} × ${owedOf(k)}`).join("<br>")}</p>` : `<p class="muted">Aucun shot à boire.</p>`}
+    <p class="muted">Le notaire valide sur son écran, puis l'appli vous envoie ${final ? "à la finale" : "à votre station"}.</p></section>`;
+}
+
 function activityScreen(sid, S) {
   const a = S.activity;
   let inner = "";
-  if (a.kind === "somnambule") inner = `<p class="secret">🔒 Pour les guides : ${esc(S.envelope)}</p>`;
   if (a.kind === "portrait") {
     if (ui.portraitFor !== sid) { ui.portraitFor = sid; ui.portrait = { list: shuffle(C.drawObjects, T + sid).slice(0, 3), i: 0, ok: 0, shown: false }; }
     const p = ui.portrait;
@@ -298,7 +345,7 @@ async function endStation(loser) {
   const sid = curStation();
   const ok = await advance("minigame", (c) => {
     const idx = c.stationIdx + 1;
-    return { ...c, stationIdx: idx, step: idx >= 4 ? "final" : "goto" };
+    return { ...c, stationIdx: idx, step: idx >= 4 ? "bureaufinal" : "bureau", actResult: null };
   });
   if (!ok) return;
   ui.mgFor = ""; ui.showExact = false; ui.rally = 0;
@@ -309,18 +356,39 @@ async function endStation(loser) {
 // ---------- actions ----------
 async function activityDone(success) {
   const sid = curStation();
-  const ok = await advance("activity", (c) => ({ ...c, step: "enigma" }));
+  const ok = await advance("activity", (c) => ({ ...c, step: "await", actResult: success ? "ok" : "ko" }));
   if (!ok) return;
   ui.portraitFor = ""; ui.rally = 0;
-  await log(be, T, `${success ? "🎯 activité réussie" : "❌ activité ratée"} (${C.stations[sid].name})`);
+  await log(be, T, `🛎 au bureau : ${success ? "activité réussie" : "activité ratée"} (${C.stations[sid].name}), à valider`, "bureau");
   if (!success) askShot("activité d'ouverture ratée");
-  else toast("Réussi ! Allez chercher l'enveloppe.", "good");
+  else toast("Réussi ! Le notaire valide votre passage.", "good");
+}
+async function activitySkip() {
+  if (!confirm("Passer l'activité ? Un joueur boit 1 shot.")) return;
+  const sid = curStation();
+  const ok = await advance("bureau", (c) => ({ ...c, step: "await", actResult: "skip" }));
+  if (!ok) return;
+  await log(be, T, `🛎 au bureau : activité passée en buvant (${C.stations[sid].name}), à valider`, "bureau");
+  askShot("activité passée sans jouer");
+}
+async function submitSerment() {
+  const a = ui.serment;
+  const score = C.serment.filter((q, i) => a[i] === q.a).length;
+  const ms = gms();
+  const r = await be.txn(`teams/${T}/serment`, (cur) => (cur ? undefined : { score, ms }));
+  if (!r.committed) return;
+  await log(be, T, `📜 serment prêté : ${score}/5 en ${fmt(ms)}`);
+  await tryRank(be, tree);
 }
 
 function bindStep() {
   const t = team(); if (!t) return;
   const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
-  on("#arrived", () => advance("goto", (c) => ({ ...c, step: "activity", activityStart: gms() })));
+  on("#arrived", () => advance("goto", (c) => ({ ...c, step: "enigma" })));
+  on("#actStart", () => advance("bureau", (c) => ({ ...c, step: "activity", activityStart: gms() })));
+  on("#actSkip", activitySkip);
+  document.querySelectorAll("[data-sq]").forEach((b) => b.onclick = () => { ui.serment[b.dataset.sq] = +b.dataset.so; renderMain(); });
+  on("#sermentOk", submitSerment);
   on("#actOk", () => activityDone(true));
   on("#actKo", () => activityDone(false));
   on("#exact", () => { ui.showExact = true; viewKey = ""; renderMain(); });
@@ -418,6 +486,17 @@ function updateDynamic() {
   document.querySelectorAll("[data-gage]").forEach((e) => e.textContent = fmt(gageLeft(e.dataset.gage)));
   const cl = $("#curse-left"); if (cl && curseActive()) cl.textContent = fmt(curseActive().until - gms());
   const t = team();
+  if (t && t.step === "serment" && running() && !paused()) {
+    const dep = departAt(st(), T);
+    if (dep !== null) {
+      const left = dep - gms();
+      const el = $("#departIn"); if (el) el.textContent = fmt(left);
+      if (left <= 0 && !ui.departing) {
+        ui.departing = true;
+        advance("serment", (c) => ({ ...c, step: "bureau" })).finally(() => { ui.departing = false; });
+      }
+    }
+  }
   const at = $("#actTimer");
   if (at && t && t.step === "activity") {
     const left = ACTIVITY_MS - (gms() - (t.activityStart || 0));
@@ -443,7 +522,8 @@ function updateDynamic() {
   be = await makeBackend();
   be.onTree(async (t) => {
     tree = t;
-    if (T && running() && !team()) await be.update({ [`teams/${T}`]: { stationIdx: 0, step: "goto", turn: 0 } });
+    if (T && running() && !team()) await be.update({ [`teams/${T}`]: NEW_TEAM });
+    if (running()) tryRank(be, tree);
     if (ui.firstTree) {
       ui.firstTree = false;
       if (pendingToken) {

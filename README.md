@@ -21,8 +21,9 @@ Sans Firebase, l'appli tourne en **mode démo** : tout reste sur un seul télép
 
 1. Ouvrir `mj.html` sur le téléphone du notaire, taper le code.
 2. Chaque capitaine ouvre `https://paulslva.github.io/heritage-du-cedre/` et choisit sa famille.
-3. Les autres téléphones vont dans le panier.
-4. Le notaire touche « Lancer la partie ».
+3. Les autres téléphones vont dans le panier, sur la table du notaire à l'entrée.
+4. Le notaire touche « Lancer la partie » : les familles prêtent le serment des héritiers (5 questions sur le discours). L'appli fixe l'ordre de départ, à 2 minutes d'écart.
+5. Avant chaque station et avant la finale, l'équipe passe au bureau du notaire : elle joue l'activité d'ouverture (4 min max) ou boit 1 shot pour passer. Les shots gagnés ailleurs se boivent là. Le notaire touche « Valider le passage » sur la carte de l'équipe.
 
 En cas de souci : le bouton « Étape suivante » de l'écran du notaire débloque une équipe, et les capitaines peuvent taper le code écrit sur une puce qui ne répond pas.
 
