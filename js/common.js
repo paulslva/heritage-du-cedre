@@ -1,4 +1,4 @@
-import { C, SALT } from "./content.js";
+import { C, SALT } from "./content.js?v=5";
 
 export { C };
 export const MAX_SHOTS = 5;

@@ -1,6 +1,6 @@
-import { makeBackend } from "./backend.js";
-import { MJ_PIN_HASH, MJ_GUIDE } from "./content.js";
-import { C, $, esc, PLAYERS, TEAM_IDS, MAX_SHOTS, CURSE_MS, AWAY_TOLERANCE_S, gameMs, fmt, log, applyShot, setGage } from "./common.js";
+import { makeBackend } from "./backend.js?v=5";
+import { MJ_PIN_HASH, MJ_GUIDE } from "./content.js?v=5";
+import { C, $, esc, PLAYERS, TEAM_IDS, MAX_SHOTS, CURSE_MS, AWAY_TOLERANCE_S, gameMs, fmt, log, applyShot, setGage } from "./common.js?v=5";
 
 let be, tree = {};
 const cSel = {};

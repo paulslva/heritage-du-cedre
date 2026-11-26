@@ -1,8 +1,8 @@
-import { makeBackend } from "./backend.js";
+import { makeBackend } from "./backend.js?v=5";
 import {
   C, $, esc, PLAYERS, TEAM_IDS, MAX_SHOTS, ACTIVITY_MS, AWAY_TOLERANCE_S,
   checkAnswer, gameMs, fmt, log, applyShot, setGage,
-} from "./common.js";
+} from "./common.js?v=5";
 
 const STEP_LABEL = { goto: "En route", activity: "Activité", enigma: "Énigme", puce: "Puce", minigame: "Mini-jeu" };
 let be, tree = null, T = localStorage.getItem("hdc-team");
