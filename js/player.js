@@ -1,8 +1,8 @@
-import { makeBackend } from "./backend.js?v=5";
+import { makeBackend } from "./backend.js?v=6";
 import {
   C, $, esc, PLAYERS, TEAM_IDS, MAX_SHOTS, ACTIVITY_MS, AWAY_TOLERANCE_S,
   checkAnswer, gameMs, fmt, log, applyShot, setGage,
-} from "./common.js?v=5";
+} from "./common.js?v=6";
 
 const STEP_LABEL = { goto: "En route", activity: "Activité", enigma: "Énigme", puce: "Puce", minigame: "Mini-jeu" };
 let be, tree = null, T = localStorage.getItem("hdc-team");
@@ -130,7 +130,7 @@ function header() {
 function computeKey() {
   const t = team(), s = st();
   return JSON.stringify([T, !!tree, s.status, s.duel ? s.duel.n : 0, !!s.pausedAt, t && t.stationIdx, t && t.step, t && t.hints, t && t.wrong, t && t.joker,
-    t && t.rank, curseActive() && curseActive().type, tree && tree.players && C.teams[T] && C.teams[T].players.map(([k]) => gageLeft(k) > 0)]);
+    t && t.rank, t && !!t.call, curseActive() && curseActive().type, tree && tree.players && C.teams[T] && C.teams[T].players.map(([k]) => gageLeft(k) > 0)]);
 }
 
 function renderMain() {
@@ -222,19 +222,24 @@ function enigmaScreen(t, sid, S) {
     <form id="ans"><input id="answer" autocomplete="off" autocapitalize="off" inputmode="${S.inputmode}" placeholder="Votre réponse"><button class="btn">Valider</button></form>
     <p class="muted small">${wrong === 0 ? "La 1re mauvaise réponse est gratuite." : `Mauvaises réponses : ${wrong}. Chaque erreur coûte un shot.`}</p>
     ${hints}
-    ${canHint ? `<button class="btn ghost" id="hint">${t.joker ? "Indice gratuit (joker)" : `Indice ${used + 1}/2 : 1 shot`}</button>` : fige ? `<p class="warn">Malédiction : pas d'indice.</p>` : ""}
+    ${canHint ? `<button class="btn ghost" id="hint">${t.joker ? "Indice gratuit (joker)" : `Indice ${used + 1}/2 : 1 shot`}</button>` : fige ? `<p class="warn">Malédiction : pas d'indice.</p>` : callBlock(t)}
   </section>`;
 }
 
+function callBlock(t) {
+  if (curseActive() && curseActive().type === "fige") return "";
+  if (t.call) return `<p class="hint">📞 André est prévenu, il arrive.</p>`;
+  return `<button class="btn ghost call" id="callAndre">📞 Appel à André (dernier recours) : toute l'équipe boit 1 shot</button>`;
+}
 function finalScreen(t) {
   const frags = shuffle(route().map((s) => C.stations[s].fragment), T + "final");
   return `<section class="card"><h2>Les 4 fragments</h2><p>${esc(C.final.text)}</p>
     <div class="frags">${frags.map((f) => `<div class="frag"><b>${esc(f.word)}</b><span>${f.digit}</span></div>`).join("")}</div>
-    <p class="muted">La puce du testament est blanche. Posez ce téléphone dessus.</p></section>`;
+    <p class="muted">La puce du testament est blanche. Posez ce téléphone dessus.</p>${callBlock(t)}</section>`;
 }
 function finalCodeScreen() {
   return `<section class="card"><h2>Le testament</h2><p class="lead">${esc(C.final.codePrompt)}</p>
-    <form id="ans"><input id="answer" inputmode="numeric" autocomplete="off" placeholder="Année"><button class="btn">Ouvrir le testament</button></form></section>`;
+    <form id="ans"><input id="answer" inputmode="numeric" autocomplete="off" placeholder="Année"><button class="btn">Ouvrir le testament</button></form>${callBlock(team())}</section>`;
 }
 function doneScreen(t) {
   const medal = ["", "🏆", "🥈", "🥉"][t.rank] || "";
@@ -344,6 +349,14 @@ function bindStep() {
     if (wrong > 1) { toast("Mauvaise réponse.", "bad"); askShot("mauvaise réponse", players[turn % 3][0]); }
     else toast("Mauvaise réponse. Celle-ci est gratuite.", "bad");
   };
+  on("#callAndre", async () => {
+    if (!confirm("Appeler André ? Toute l'équipe boit 1 shot.")) return;
+    const sid = curStation();
+    const where = t.step === "enigma" ? `énigme ${C.stations[sid].name}` : "finale";
+    await be.update({ [`teams/${T}/call`]: { at: now(), where } });
+    await log(be, T, `📞 ${C.teams[T].name} appelle André (${where})`, "call");
+    for (const [k] of C.teams[T].players) askShot("appel à André", k);
+  });
   on("#hint", async () => {
     const sid = curStation(), used = (t.hints && t.hints[sid]) || 0;
     const upd = { [`teams/${T}/hints/${sid}`]: used + 1 };

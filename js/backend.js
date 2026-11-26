@@ -1,5 +1,5 @@
 // Stockage partagé : Firebase Realtime Database en vrai, localStorage en mode démo (?local=1).
-import { FIREBASE_CONFIG } from "./config.js?v=5";
+import { FIREBASE_CONFIG } from "./config.js?v=6";
 
 const ROOT = "hdc";
 const FB = "https://www.gstatic.com/firebasejs/10.12.2/";

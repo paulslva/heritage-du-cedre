@@ -1,6 +1,6 @@
-import { makeBackend } from "./backend.js?v=5";
-import { MJ_PIN_HASH, MJ_GUIDE } from "./content.js?v=5";
-import { C, $, esc, PLAYERS, TEAM_IDS, MAX_SHOTS, CURSE_MS, AWAY_TOLERANCE_S, gameMs, fmt, log, applyShot, setGage } from "./common.js?v=5";
+import { makeBackend } from "./backend.js?v=6";
+import { MJ_PIN_HASH, MJ_GUIDE } from "./content.js?v=6";
+import { C, $, esc, PLAYERS, TEAM_IDS, MAX_SHOTS, CURSE_MS, AWAY_TOLERANCE_S, gameMs, fmt, log, applyShot, setGage } from "./common.js?v=6";
 
 let be, tree = {};
 const cSel = {};
@@ -90,6 +90,7 @@ function teamCard(t) {
     <p><b>${sid ? `Station ${T.stationIdx + 1}/4 · ${C.stations[sid].name}` : "Finale"}</b> — ${STEP[T.step] || T.step}</p>
     <p class="small">Fragments ${fr}/4 · erreurs ${Object.values(T.wrong || {}).reduce((a, b) => a + b, 0)} · indices ${Object.values(T.hints || {}).reduce((a, b) => a + b, 0)}${T.joker ? " · 🃏 joker" : ""}</p>
     ${c ? `<p class="warn">☠️ ${esc(C.curses[c.type][0])} encore ${fmt(c.until - gms())}</p>` : ""}
+    ${T.call ? `<div class="banner call">📞 Appelle André (${esc(T.call.where)}) <button class="btn small" data-callok="${t}">C'est réglé</button></div>` : ""}
     ${awayS > AWAY_TOLERANCE_S ? `<p class="banner curse">🚨 hors appli depuis ${awayS} s</p>` : awayS > 0 ? `<p class="small muted">sorti de l'appli (${awayS} s)</p>` : ""}
     <div class="row"><select data-ctype="${t}">${Object.entries(C.curses).map(([k, v]) => `<option value="${k}" ${cSel[t] === k ? "selected" : ""}>${esc(v[0])}</option>`).join("")}</select>
       <button class="btn small" data-curse="${t}">Maudire</button></div>
@@ -144,6 +145,7 @@ function bind() {
   document.querySelectorAll("[data-curse]").forEach((b) => b.onclick = () => curse(b.dataset.curse, document.querySelector(`[data-ctype="${b.dataset.curse}"]`).value));
   document.querySelectorAll("[data-ctype]").forEach((s) => s.onchange = () => { cSel[s.dataset.ctype] = s.value; });
   document.querySelectorAll("[data-skip]").forEach((b) => b.onclick = () => confirm("Faire passer cette équipe à l'étape suivante ?") && skip(b.dataset.skip));
+  document.querySelectorAll("[data-callok]").forEach((b) => b.onclick = () => be.update({ [`teams/${b.dataset.callok}/call`]: null }));
   document.querySelectorAll("[data-joker]").forEach((b) => b.onclick = () => be.update({ [`teams/${b.dataset.joker}/joker`]: true }));
   document.querySelectorAll("[data-shot]").forEach((b) => b.onclick = () => applyShot(be, b.dataset.shot, "décision du notaire"));
   document.querySelectorAll("[data-unshot]").forEach((b) => b.onclick = () => be.txn(`players/${b.dataset.unshot}/shots`, (c) => Math.max(0, (c || 0) - 1)));
@@ -161,7 +163,7 @@ function checkAlerts() {
   for (const [id, e] of Object.entries(tree.log || {})) {
     if (seenLog.has(id)) continue;
     seenLog.add(id);
-    if (!firstLog && e.kind === "away") { toast(e.msg); beep(); }
+    if (!firstLog && (e.kind === "away" || e.kind === "call")) { toast(e.msg); beep(); }
   }
   firstLog = false;
 }
