@@ -2,7 +2,7 @@
 
 Escape game sur téléphone pour 3 familles de 3 joueurs, avec puces NFC, shots et un maître du jeu (le notaire).
 
-- `index.html` : l'appli des capitaines. Chaque puce NFC ouvre `index.html?p=CODE`.
+- `index.html` : l'appli des capitaines. Chaque puce NFC ouvre `index.html?p=CODE`. Il y a 5 puces : une par pièce, commune aux 3 familles, et la puce blanche du testament. Les liens à écrire sont dans l'onglet « Codes puces » de l'écran du notaire.
 - `mj.html` : l'écran du notaire (code d'accès dans `js/config.js`).
 
 ## Mise en ligne (une fois)
@@ -23,7 +23,8 @@ Sans Firebase, l'appli tourne en **mode démo** : tout reste sur un seul télép
 2. Chaque capitaine ouvre `https://paulslva.github.io/heritage-du-cedre/` et choisit sa famille.
 3. Les autres téléphones vont dans le panier, sur la table du notaire à l'entrée.
 4. Le notaire touche « Lancer la partie » : les familles prêtent le serment des héritiers (5 questions sur le discours). L'appli fixe l'ordre de départ, à 2 minutes d'écart.
-5. Avant chaque station et avant la finale, l'équipe passe au bureau du notaire : elle joue l'activité d'ouverture (4 min max) ou boit 1 shot pour passer. Les shots gagnés ailleurs se boivent là. Le notaire touche « Valider le passage » sur la carte de l'équipe.
+5. Avant chaque station et avant la finale, l'équipe passe au bureau du notaire et joue l'activité d'ouverture (obligatoire, 4 min max). Le notaire touche « Valider le passage » sur la carte de l'équipe.
+6. Chaque pénalité : le joueur choisit 1 shot ou 4 minutes au bureau du notaire, à faire au passage suivant. Les indices et la cachette d'une puce se demandent au notaire, qui accorde ou refuse depuis son écran. Toutes les 5 mauvaises réponses, la saisie se bloque jusqu'à ce que le notaire la débloque.
 
 En cas de souci : le bouton « Étape suivante » de l'écran du notaire débloque une équipe, et les capitaines peuvent taper le code écrit sur une puce qui ne répond pas.
 

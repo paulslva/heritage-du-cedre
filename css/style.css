@@ -121,3 +121,4 @@ section > h2 { color: var(--gold); margin-top: 18px; }
 .qcm { margin: 12px 0; }
 .qcm p { margin: 0 0 6px; }
 .btn[disabled] { opacity: .4; pointer-events: none; }
+.codes td.small { word-break: break-all; }

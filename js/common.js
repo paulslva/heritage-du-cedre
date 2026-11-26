@@ -1,8 +1,10 @@
-import { C, SALT } from "./content.js?v=8";
+import { C, SALT } from "./content.js?v=9";
 
 export { C };
 export const MAX_SHOTS = 5;
-export const GAGE_MS = 10 * 60 * 1000;
+export const GAGE_MS = 4 * 60 * 1000; // pénalité « 4 minutes au bureau du notaire »
+export const HINT_GAP_MS = 5 * 60 * 1000;
+export const LOCK_EVERY = 5;
 export const ACTIVITY_MS = 4 * 60 * 1000;
 export const DEPART_GAP_MS = 2 * 60 * 1000;
 export const CURSE_MS = 5 * 60 * 1000;
@@ -57,10 +59,41 @@ export async function applyShot(be, key, reason, owed = false) {
   await setGage(be, key, `plafond atteint, ${reason}`);
   return { shot: false, gage: true };
 }
-export async function setGage(be, key, reason) {
+export async function setGage(be, key, reason, n = 1) {
   const p = PLAYERS[key];
-  await be.update({ [`players/${key}/gageUntil`]: be.now() + GAGE_MS });
-  await log(be, p.team, `⏳ ${p.name} est hors jeu 10 min (${reason})`, "gage");
+  await be.update({ [`players/${key}/gageUntil`]: be.now() + n * GAGE_MS });
+  await log(be, p.team, `⏳ ${p.name} reste ${4 * n} min au bureau du notaire (${reason})`, "gage");
+}
+
+// ---------- pénalités : le joueur choisit 1 shot ou 4 min, à faire au bureau du notaire ----------
+export async function addPenalty(be, team, reason, player = null) {
+  await be.push(`teams/${team}/pending`, { reason, player: player || null, t: be.now() });
+}
+// kind = "shot" | "min". Renvoie false si le shot est impossible (plafond atteint).
+export async function choosePenalty(be, team, pid, key, kind, reason) {
+  const p = PLAYERS[key];
+  if (kind === "shot") {
+    const r = await be.txn(`players/${key}/shots`, (cur) => ((cur || 0) >= MAX_SHOTS ? undefined : (cur || 0) + 1));
+    if (!r.committed) return false;
+    await be.txn(`players/${key}/owed`, (c) => (c || 0) + 1);
+  } else {
+    await be.txn(`players/${key}/owedMin`, (c) => (c || 0) + 1);
+  }
+  await be.update({ [`teams/${team}/pending/${pid}`]: null });
+  await log(be, team, `⚖️ ${p.name} : ${kind === "shot" ? "1 shot" : "4 min"} au bureau (${reason})`, "shot");
+  return true;
+}
+// Au bureau : le notaire constate que les pénalités de l'équipe sont faites.
+export async function settlePenalties(be, tree, team) {
+  const upd = {}, done = [];
+  for (const [k, n] of C.teams[team].players) {
+    const pl = (tree.players && tree.players[k]) || {};
+    if (pl.owed) done.push(`${n} ${pl.owed} shot${pl.owed > 1 ? "s" : ""}`);
+    if (pl.owedMin) { done.push(`${n} ${4 * pl.owedMin} min`); upd[`players/${k}/gageUntil`] = Math.max(be.now(), pl.gageUntil || 0) + pl.owedMin * GAGE_MS; }
+    upd[`players/${k}/owed`] = null; upd[`players/${k}/owedMin`] = null;
+  }
+  await be.update(upd);
+  return done;
 }
 
 // ---------- serment des héritiers (ordre de départ) ----------

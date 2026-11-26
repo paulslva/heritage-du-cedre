@@ -1,6 +1,6 @@
-import { makeBackend } from "./backend.js?v=8";
-import { MJ_PIN_HASH, MJ_GUIDE } from "./content.js?v=8";
-import { C, $, esc, PLAYERS, TEAM_IDS, MAX_SHOTS, CURSE_MS, AWAY_TOLERANCE_S, gameMs, fmt, log, applyShot, setGage, tryRank, departAt } from "./common.js?v=8";
+import { makeBackend } from "./backend.js?v=9";
+import { MJ_PIN_HASH, MJ_GUIDE } from "./content.js?v=9";
+import { C, $, esc, PLAYERS, TEAM_IDS, MAX_SHOTS, CURSE_MS, AWAY_TOLERANCE_S, LOCK_EVERY, gameMs, fmt, log, applyShot, setGage, tryRank, departAt, addPenalty, settlePenalties } from "./common.js?v=9";
 
 let be, tree = {};
 const cSel = {};
@@ -9,10 +9,11 @@ let firstLog = true;
 const st = () => tree.state || {};
 const now = () => be.now();
 const gms = () => gameMs(st(), now());
-const STEP = { serment: "serment / attend son départ", bureau: "au bureau, choisit", activity: "activité au bureau", await: "au bureau, à valider", goto: "va chercher l'enveloppe", enigma: "énigme", puce: "cherche la puce", minigame: "mini-jeu", bureaufinal: "au bureau avant la finale, à valider", final: "finale : cherche le testament", finalcode: "finale : code", done: "terminé" };
+const STEP = { serment: "serment / attend son départ", bureau: "au bureau, choisit", activity: "activité au bureau", await: "au bureau, à valider", goto: "va chercher l'enveloppe", enigma: "énigme", puce: "cherche la puce", fragment: "note son fragment", bureaufinal: "au bureau avant la finale, à valider", final: "finale : cherche le testament", finalcode: "finale : code", done: "terminé" };
 const NEW_TEAM = { stationIdx: 0, step: "serment", turn: 0 };
 const KIT = { gouteur: "9 petits pots (3 par couleur) et le foulard.", portrait: "Feuilles et feutre.", somnambule: "Le foulard et 1 objet à poser dans l'entrée ou la pièce voisine.", echanges: "1 balle de ping-pong, rebond sur ta table." };
-const owedOf = (k) => (tree.players && tree.players[k] && tree.players[k].owed) || 0;
+const pl = (k) => (tree.players && tree.players[k]) || {};
+const owedTxt = (k) => [pl(k).owed ? `${pl(k).owed} shot${pl(k).owed > 1 ? "s" : ""}` : "", pl(k).owedMin ? `${4 * pl(k).owedMin} min` : ""].filter(Boolean).join(" + ");
 
 function beep() {
   try {
@@ -43,7 +44,7 @@ async function endDuel() {
   const n = st().duel.n;
   const win = $("#dWin").value, last = $("#dLast").value;
   if (win && win === last) return alert("Le gagnant et le dernier doivent être différents.");
-  if (last) for (const [k] of C.teams[last].players) await applyShot(be, k, `dernier au duel ${n}`);
+  if (last) for (const [k] of C.teams[last].players) await addPenalty(be, last, `dernier au duel ${n}`, k);
   if (win && n === 1) { await be.update({ [`teams/${win}/joker`]: true }); await log(be, win, "🃏 gagne le duel 1 et un joker"); }
   if (win && n === 2) {
     const target = $("#dTarget").value, type = $("#dCurse").value;
@@ -60,7 +61,7 @@ async function curse(t, type, why = "envoyée par le notaire", afterPause = fals
 }
 async function skip(t) {
   const team = tree.teams[t];
-  const order = ["bureau", "activity", "await", "goto", "enigma", "puce", "minigame"];
+  const order = ["bureau", "activity", "await", "goto", "enigma", "puce", "fragment"];
   let { stationIdx, step } = team;
   const fr = { ...(team.fragments || {}) };
   if (step === "serment") step = "bureau";
@@ -73,24 +74,33 @@ async function skip(t) {
     if (i === order.length - 1) { stationIdx++; step = stationIdx >= 4 ? "bureaufinal" : "bureau"; }
     else step = order[i + 1];
   }
-  await be.update({ [`teams/${t}/stationIdx`]: stationIdx, [`teams/${t}/step`]: step, [`teams/${t}/fragments`]: fr, ...(step === "activity" ? { [`teams/${t}/activityStart`]: gms() } : {}) });
+  await be.update({ [`teams/${t}/stationIdx`]: stationIdx, [`teams/${t}/step`]: step, [`teams/${t}/fragments`]: fr, [`teams/${t}/hintReq`]: null, [`teams/${t}/puceReq`]: null,
+    ...(step === "activity" ? { [`teams/${t}/activityStart`]: gms() } : {}), ...(step === "enigma" ? { [`teams/${t}/enigmaStart`]: gms(), [`teams/${t}/hintAt`]: null } : {}) });
   await log(be, t, `⏭ le notaire fait passer à l'étape « ${STEP[step]} »`);
 }
 async function validatePassage(t) {
   const T = tree.teams[t]; if (!T) return;
-  const upd = {};
-  const drunk = C.teams[t].players.filter(([k]) => owedOf(k) > 0).map(([k, n]) => `${n} ×${owedOf(k)}`);
-  for (const [k] of C.teams[t].players) upd[`players/${k}/owed`] = null;
-  if (T.step === "await") upd[`teams/${t}/step`] = "goto";
-  if (T.step === "bureaufinal") upd[`teams/${t}/step`] = "final";
-  await be.update(upd);
-  await log(be, t, `✅ passage validé par le notaire${drunk.length ? ` (bu : ${drunk.join(", ")})` : ""}`);
+  if (T.pending && !confirm("Une pénalité n'a pas encore été choisie sur le téléphone du capitaine. Valider quand même ?")) return;
+  const done = await settlePenalties(be, tree, t);
+  const next = T.step === "await" ? "goto" : T.step === "bureaufinal" ? "final" : null;
+  if (next) await be.txn(`teams/${t}`, (c) => (c && c.step === T.step ? { ...c, step: next } : undefined));
+  await log(be, t, `✅ passage validé par le notaire${done.length ? ` (pénalités : ${done.join(", ")})` : ""}`);
 }
 async function clearOwed(t) {
-  const upd = {};
-  for (const [k] of C.teams[t].players) upd[`players/${k}/owed`] = null;
-  await be.update(upd);
-  await log(be, t, "🥃 shots bus devant le notaire");
+  const done = await settlePenalties(be, tree, t);
+  await log(be, t, `⚖️ pénalités faites devant le notaire : ${done.join(", ")}`);
+}
+async function answerHint(t, yes) {
+  const T = tree.teams[t], q = T && T.hintReq; if (!q) return;
+  if (!yes) { await be.update({ [`teams/${t}/hintReq`]: null }); await log(be, t, `💡 indice ${q.n} refusé par le notaire`); return; }
+  await be.update({ [`teams/${t}/hints/${q.sid}`]: q.n, [`teams/${t}/hintReq`]: null, [`teams/${t}/hintAt`]: gms(), ...(T.joker ? { [`teams/${t}/joker`]: null } : {}) });
+  await log(be, t, `💡 indice ${q.n} accordé (${C.stations[q.sid].name})${T.joker ? " avec le joker" : ""}`);
+  if (!T.joker) await addPenalty(be, t, "indice demandé");
+}
+async function answerPuce(t, yes) {
+  const T = tree.teams[t], q = T && T.puceReq; if (!q) return;
+  await be.update({ [`teams/${t}/puceReq`]: null, ...(yes ? { [`teams/${t}/puceShown`]: q.sid } : {}) });
+  await log(be, t, `📍 cachette de la puce ${yes ? "donnée" : "refusée"} (${C.stations[q.sid].name})`);
 }
 // Lance les équipes dont l'heure de départ est passée (au cas où le téléphone du capitaine dort).
 async function autoDepart() {
@@ -105,8 +115,8 @@ async function autoDepart() {
 async function lastTeamDrinks() {
   const ranking = st().ranking || [];
   const last = TEAM_IDS.find((t) => !ranking.includes(t)) || ranking[2];
-  if (!last || !confirm(`${C.teams[last].name} boit 1 shot chacun ?`)) return;
-  for (const [k] of C.teams[last].players) await applyShot(be, k, "dernière famille");
+  if (!last || !confirm(`${C.teams[last].name} : une pénalité par joueur ?`)) return;
+  for (const [k] of C.teams[last].players) await addPenalty(be, last, "dernière famille", k);
 }
 
 // ---------- rendu ----------
@@ -117,19 +127,26 @@ function teamCard(t) {
   const awayS = T.away ? Math.round((now() - T.away.since) / 1000) : 0;
   const c = T.curse && gms() < T.curse.until ? T.curse : null;
   const fr = Object.keys(T.fragments || {}).length;
-  const owed = D.players.filter(([k]) => owedOf(k) > 0);
-  const owedTxt = owed.map(([k, n]) => `${esc(n)} ×${owedOf(k)}`).join(", ");
-  const res = { ok: "activité réussie", ko: "activité ratée", skip: "activité passée en buvant" }[T.actResult] || "";
+  const owed = D.players.filter(([k]) => owedTxt(k));
+  const owedList = owed.map(([k, n]) => `${esc(n)} : ${owedTxt(k)}`).join(", ");
+  const res = { ok: "activité réussie", ko: "activité ratée" }[T.actResult] || "";
+  const nPend = Object.keys(T.pending || {}).length;
+  const asks = [
+    T.hintReq ? `<div class="banner call"><span>💡 Demande l'indice ${T.hintReq.n}/2 (${esc(C.stations[T.hintReq.sid].name)})${T.joker ? ", joker : sans pénalité" : ""}</span><span class="row"><button class="btn small" data-hint="${t}" data-yes="1">Accorder</button><button class="btn ghost small" data-hint="${t}" data-yes="">Refuser</button></span></div>` : "",
+    T.puceReq ? `<div class="banner call"><span>📍 Ne trouve pas la puce (${esc(C.stations[T.puceReq.sid].name)})</span><span class="row"><button class="btn small" data-puce="${t}" data-yes="1">Donner la cachette</button><button class="btn ghost small" data-puce="${t}" data-yes="">Refuser</button></span></div>` : "",
+    T.locked ? `<div class="banner curse"><span>🔒 ${LOCK_EVERY} mauvaises réponses : saisie bloquée</span><button class="btn small" data-unlock="${t}">Débloquer</button></div>` : "",
+    nPend ? `<p class="small warn">⚖️ ${nPend} pénalité${nPend > 1 ? "s" : ""} en attente de choix sur le téléphone du capitaine</p>` : "",
+  ].join("");
   const dep = T.step === "serment" ? departAt(st(), t) : null;
   const desk = T.step === "await" || T.step === "bureaufinal"
-    ? `<div class="banner call"><span>🛎 Au bureau${T.step === "await" && res ? ` : ${res}` : " avant la finale"}. ${owed.length ? `À boire : <b>${owedTxt}</b>` : "Rien à boire."}</span>
-        <button class="btn small" data-validate="${t}">${owed.length ? "Shots bus, valider le passage" : "Valider le passage"}</button></div>`
-    : owed.length ? `<p class="small">🥃 à boire au prochain passage : ${owedTxt} <button class="btn ghost small" data-drunk="${t}">Bus maintenant</button></p>` : "";
+    ? `<div class="banner call"><span>🛎 Au bureau${T.step === "await" && res ? ` : ${res}` : " avant la finale"}. ${owed.length ? `Pénalités : <b>${owedList}</b>` : "Aucune pénalité."}</span>
+        <button class="btn small" data-validate="${t}">${owed.length ? "Pénalités faites, valider le passage" : "Valider le passage"}</button></div>`
+    : owed.length ? `<p class="small">⚖️ au prochain passage : ${owedList} <button class="btn ghost small" data-drunk="${t}">Faites maintenant</button></p>` : "";
   return `<div class="card tcard" style="--tc:${D.hex}">
     <h3>${esc(D.name)} ${T.rank ? ["", "🏆", "🥈", "🥉"][T.rank] : ""}</h3>
     <p><b>${sid ? `Station ${T.stationIdx + 1}/4 · ${C.stations[sid].name}` : "Finale"}</b> — ${STEP[T.step] || T.step}</p>
     ${T.serment ? `<p class="small">Serment : ${T.serment.score}/5 en ${fmt(T.serment.ms)}${dep !== null ? ` · départ dans <b class="cd" data-to="${dep}"></b>` : ""}</p>` : T.step === "serment" ? `<p class="small muted">Serment pas encore prêté${dep !== null ? ` · départ dans <b class="cd" data-to="${dep}"></b>` : ""}</p>` : ""}
-    ${desk}
+    ${asks}${desk}
     <p class="small">Fragments ${fr}/4 · erreurs ${Object.values(T.wrong || {}).reduce((a, b) => a + b, 0)} · indices ${Object.values(T.hints || {}).reduce((a, b) => a + b, 0)}${T.joker ? " · 🃏 joker" : ""}</p>
     ${c ? `<p class="warn">☠️ ${esc(C.curses[c.type][0])} encore <b class="cd" data-to="${c.until}"></b></p>` : ""}
     ${T.call ? `<div class="banner call">📞 Appelle André (${esc(T.call.where)}) <button class="btn small" data-callok="${t}">C'est réglé</button></div>` : ""}
@@ -140,11 +157,11 @@ function teamCard(t) {
   </div>`;
 }
 function playersTable() {
-  return `<table class="ptable"><tr><th>Joueur</th><th>Shots</th><th>À boire</th><th></th></tr>${TEAM_IDS.map((t) => C.teams[t].players.map(([k, n]) => {
+  return `<table class="ptable"><tr><th>Joueur</th><th>Shots</th><th>À faire</th><th></th></tr>${TEAM_IDS.map((t) => C.teams[t].players.map(([k, n]) => {
     const p = (tree.players && tree.players[k]) || {};
     const g = p.gageUntil && p.gageUntil > now() ? p.gageUntil - now() : 0;
-    return `<tr style="--tc:${C.teams[t].hex}"><td class="pn">${esc(n)}</td><td><b>${p.shots || 0}</b>/${MAX_SHOTS}${g ? ` <span class="warn">⏳ ${fmt(g)}</span>` : ""}</td><td>${p.owed ? `<b>${p.owed}</b>` : ""}</td>
-      <td class="acts"><button data-shot="${k}">+1</button><button data-unshot="${k}">−1</button><button data-gage="${k}">${g ? "Lever gage" : "Gage"}</button></td></tr>`;
+    return `<tr style="--tc:${C.teams[t].hex}"><td class="pn">${esc(n)}</td><td><b>${p.shots || 0}</b>/${MAX_SHOTS}${g ? ` <span class="warn">⏳ ${fmt(g)}</span>` : ""}</td><td>${owedTxt(k) ? `<b>${owedTxt(k)}</b>` : ""}</td>
+      <td class="acts"><button data-shot="${k}">+1</button><button data-unshot="${k}">−1</button><button data-gage="${k}">${g ? "Libérer" : "4 min"}</button></td></tr>`;
   }).join("")).join("")}</table>`;
 }
 function duelPanel() {
@@ -156,7 +173,7 @@ function duelPanel() {
       : `<p>Première équipe à 3 ou 4 points. Une mauvaise réponse passe la main. Gagnant : maudit l'équipe de son choix.</p>
          <ol class="qs">${C.duel2.map(([q, a]) => `<li>${esc(q)} <b>${esc(a)}</b></li>`).join("")}</ol>`}
     <label>Gagnant <select id="dWin">${opts}</select></label>
-    <label>Dernier (boit 1 shot chacun) <select id="dLast">${opts}</select></label>
+    <label>Dernier (une pénalité chacun) <select id="dLast">${opts}</select></label>
     ${d.n === 2 ? `<label>Malédiction <select id="dCurse">${Object.entries(C.curses).map(([k, v]) => `<option value="${k}">${esc(v[0])}</option>`).join("")}</select></label>
       <label>Sur <select id="dTarget">${opts}</select></label>` : ""}
     <button class="btn" id="dEnd">Valider et reprendre la partie</button></div>`;
@@ -204,6 +221,9 @@ function bind() {
   on("#forceRank", () => confirm("Fixer l'ordre de départ maintenant ? Les familles qui n'ont pas fini partent en dernier.") && tryRank(be, tree, true));
   document.querySelectorAll("[data-validate]").forEach((b) => b.onclick = () => validatePassage(b.dataset.validate));
   document.querySelectorAll("[data-drunk]").forEach((b) => b.onclick = () => clearOwed(b.dataset.drunk));
+  document.querySelectorAll("[data-hint]").forEach((b) => b.onclick = () => answerHint(b.dataset.hint, !!b.dataset.yes));
+  document.querySelectorAll("[data-puce]").forEach((b) => b.onclick = () => answerPuce(b.dataset.puce, !!b.dataset.yes));
+  document.querySelectorAll("[data-unlock]").forEach((b) => b.onclick = async () => { await be.update({ [`teams/${b.dataset.unlock}/locked`]: null }); await log(be, b.dataset.unlock, "🔓 saisie débloquée par le notaire"); });
   document.querySelectorAll("[data-curse]").forEach((b) => b.onclick = () => curse(b.dataset.curse, document.querySelector(`[data-ctype="${b.dataset.curse}"]`).value));
   document.querySelectorAll("[data-ctype]").forEach((s) => s.onchange = () => { cSel[s.dataset.ctype] = s.value; });
   document.querySelectorAll("[data-skip]").forEach((b) => b.onclick = () => confirm("Faire passer cette équipe à l'étape suivante ?") && skip(b.dataset.skip));
@@ -256,12 +276,9 @@ function rowsHtml(pairs) { return `<dl class="dl">${pairs.filter((p) => p[1]).ma
 function orderOf(sid) {
   return TEAM_IDS.map((t) => `<span class="dot" style="background:${C.teams[t].hex}"></span>${esc(C.teams[t].name)} : ${C.teams[t].route.indexOf(sid) + 1}<sup>e</sup>`).join(" · ");
 }
-function codesOf(sid) {
-  return TEAM_IDS.map((t) => {
-    const tok = Object.keys(C.tokens).find((k) => C.tokens[k].team === t && C.tokens[k].station === sid);
-    return `<span class="code"><span class="dot" style="background:${C.teams[t].hex}"></span>${esc(C.teams[t].color)} <b>${tok}</b></span>`;
-  }).join(" ");
-}
+const tokenOf = (sid) => Object.keys(C.tokens).find((k) => (sid ? C.tokens[k].station === sid : C.tokens[k].final));
+const nfcUrl = (tok) => `${location.origin}${location.pathname.replace(/mj\.html$/, "")}?p=${tok}`;
+function codesOf(sid) { return `<span class="code"><b>${tokenOf(sid)}</b></span> (une puce commune aux 3 familles)`; }
 function guideBody(G) {
   if (guideTab === "finale") {
     const f = G.final, tok = Object.keys(C.tokens).find((k) => C.tokens[k].final);
@@ -273,28 +290,32 @@ function guideBody(G) {
       ["Question", esc(C.final.codePrompt)],
       ["Solution", `<b class="sol">${esc(f.solution)}</b>`],
       ["Explication", esc(f.why)],
-      ["Fin", "Le 1er hérite. Bouton « La dernière famille boit » pour la 3e. Puis lecture du testament."],
+      ["Fin", "Le 1er hérite. Bouton « Pénalité pour la dernière famille » pour la 3e. Puis lecture du testament."],
     ]) + `<blockquote>${esc(C.testament)}</blockquote>`;
   }
   if (guideTab === "puces") {
     const sids = ["cuisine", "salon", "etage", "parc"];
     const fin = Object.keys(C.tokens).find((k) => C.tokens[k].final);
-    return `<p class="small">Si une puce ne répond pas : le capitaine touche « La puce ne marche pas ? Taper son code » en bas de son appli et tape le code. Sinon, quand l'équipe est à l'étape « cherche la puce », touche « Étape suivante » sur sa carte.</p>
-      <table class="ptable codes"><tr><th></th>${sids.map((s) => `<th>${esc(C.stations[s].name)}</th>`).join("")}</tr>
-      ${TEAM_IDS.map((t) => `<tr style="--tc:${C.teams[t].hex}"><td class="pn">${esc(C.teams[t].color)}</td>${sids.map((s) => `<td><b>${Object.keys(C.tokens).find((k) => C.tokens[k].team === t && C.tokens[k].station === s)}</b></td>`).join("")}</tr>`).join("")}
-      <tr><td class="pn">Testament</td><td colspan="4"><b>${fin}</b> (puce blanche)</td></tr></table>
-      <p class="small">Cachettes : ${sids.map((s) => `${esc(C.stations[s].name)} : ${esc(C.stations[s].puceExact)}`).join(" · ")}</p>`;
+    return `<p class="small">5 puces en tout : une par pièce, commune aux 3 familles (l'appli sait quelle famille scanne), plus la puce blanche du testament. Lien à écrire sur chaque puce avec NFC Tools (« Écrire » → « URL ») :</p>
+      <table class="ptable codes"><tr><th>Puce</th><th>Code</th><th>Lien à écrire</th><th>Cachette</th></tr>
+      ${sids.map((s) => `<tr><td class="pn">${esc(C.stations[s].name)}</td><td><b>${tokenOf(s)}</b></td><td class="small">${esc(nfcUrl(tokenOf(s)))}</td><td class="small">${esc(C.stations[s].puceExact)}</td></tr>`).join("")}
+      <tr><td class="pn">Testament</td><td><b>${fin}</b></td><td class="small">${esc(nfcUrl(fin))}</td><td class="small">Au pied du plus gros cèdre (puce blanche)</td></tr></table>
+      <p class="small">Si une puce ne répond pas : le capitaine touche « La puce ne marche pas ? Taper son code » en bas de son appli et tape le code. Sinon, quand l'équipe est à l'étape « cherche la puce », touche « Étape suivante » sur sa carte.</p>`;
   }
   if (guideTab === "regles") return `<ul>${[
     "Serment des héritiers : au lancement, chaque famille répond à 5 questions sur le discours. Classement au score puis à la vitesse, départs à 2 minutes d'écart.",
-    "Bureau du notaire : avant chaque station et avant la finale, l'équipe passe à ta table. Elle joue l'activité (4 min max, ratée = 1 shot) ou boit 1 shot pour passer. Tu valides le passage sur sa carte.",
-    "Les shots gagnés ailleurs sont notés « à boire » : ils se boivent devant toi au passage suivant. Ceux des duels se boivent juste après le duel.",
-    ...G.rules.filter((r) => !/3 min/i.test(r)),
+    "Bureau du notaire : avant chaque station et avant la finale, l'équipe passe à ta table et joue l'activité, obligatoire, 4 min max. Tu valides le passage sur sa carte.",
+    "Pénalités : chaque pénalité, le joueur choisit 1 shot ou 4 minutes au bureau. Elle se fait devant toi au passage suivant (juste après le duel pour les duels). Plafond de 5 shots : au-delà, ce sont 4 minutes.",
+    "Ce qui donne une pénalité : activité ratée (l'équipe désigne le joueur), indice accordé (sauf joker), puce scannée trop tôt, appel à André (toute l'équipe), dernier d'un duel, dernière famille, Google.",
+    "Mauvaises réponses : pas de pénalité. Toutes les 5 erreurs, la saisie se bloque : tu la débloques sur la carte de l'équipe.",
+    "Indices : 5 min après l'ouverture de l'énigme, puis 5 min entre deux indices. Chaque demande arrive sur ton écran : tu accordes ou tu refuses.",
+    "Puce introuvable : l'équipe te demande la cachette, tu la donnes ou non. Sans pénalité.",
+    "Après chaque puce, l'appli montre le fragment : l'équipe le note sur papier. Les 4 fragments sont réaffichés avant la finale.",
   ].map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
   const S = C.stations[guideTab], g = G.stations[guideTab];
   return `<h3>${esc(S.title)}</h3>` + rowsHtml([
     ["Ordre", orderOf(guideTab)],
-    ["1 · Bureau", `<b>${esc(S.activity.name)}</b>, à ta table, à l'entrée — ${esc(S.activity.text)} 4 min max, raté = 1 shot pour le joueur actif. Ou 1 shot pour passer sans jouer. Tu valides le passage, l'appli envoie l'équipe à la station.`],
+    ["1 · Bureau", `<b>${esc(S.activity.name)}</b>, à ta table, à l'entrée — ${esc(S.activity.text)} Obligatoire, 4 min max. Ratée : un joueur désigné par l'équipe prend une pénalité (1 shot ou 4 min). Tu valides le passage, l'appli envoie l'équipe à la station.`],
     ["Matériel", esc(KIT[S.activity.kind] || "")],
     ["2 · Station", esc(S.goto)],
     ["3 · Enveloppe", `<b>${esc(g.envelope.where)}</b>`],
@@ -307,7 +328,7 @@ function guideBody(G) {
     ["5 · Puce", `${esc(S.puce)} → <b>${esc(S.puceExact)}</b>`],
     ["Codes puce", codesOf(guideTab)],
     ["Fragment", `<b>${esc(S.fragment.word)} · ${S.fragment.digit}</b>`],
-    ["6 · Mini-jeu", `<b>${esc(g.minigame.name)}</b> — ${esc(g.minigame.rules)}${g.minigame.kit ? ` Matériel : ${esc(g.minigame.kit)}.` : ""}`],
+    ["6 · Retour", "L'équipe note son fragment sur papier et revient à ton bureau pour la station suivante."],
   ]);
 }
 function renderGuide(G) {
