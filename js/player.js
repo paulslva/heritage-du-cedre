@@ -1,8 +1,8 @@
-import { makeBackend } from "./backend.js?v=6";
+import { makeBackend } from "./backend.js?v=7";
 import {
   C, $, esc, PLAYERS, TEAM_IDS, MAX_SHOTS, ACTIVITY_MS, AWAY_TOLERANCE_S,
   checkAnswer, gameMs, fmt, log, applyShot, setGage,
-} from "./common.js?v=6";
+} from "./common.js?v=7";
 
 const STEP_LABEL = { goto: "En route", activity: "Activité", enigma: "Énigme", puce: "Puce", minigame: "Mini-jeu" };
 let be, tree = null, T = localStorage.getItem("hdc-team");
@@ -138,7 +138,7 @@ function renderMain() {
   if (!T) return renderPickTeam();
   if (!tree) { app.innerHTML = `<p class="center muted">Connexion…</p>`; return; }
   const s = st(), t = team();
-  if (!t) { app.innerHTML = `<p class="center muted">Initialisation…</p>`; return; }
+  if (!t && s.status === "running") { app.innerHTML = `<p class="center muted">Initialisation…</p>`; return; }
   let body = "";
   if (s.status !== "running" && s.status !== "ended") body = lobby();
   else if (s.status === "ended") body = `<section class="card center"><h2>Partie terminée</h2><p>Rendez-vous au salon pour la lecture du testament.</p></section>`;
